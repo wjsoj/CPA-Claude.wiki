@@ -87,6 +87,7 @@ All paths below are relative to `admin_path` and all require the admin token. `{
 | POST | `/api/auths/:id/clear-failure` | ok | Clears a sticky hard failure and the consecutive-failure counter |
 | POST | `/api/auths/:id/anthropic-usage` | Anthropic-reported usage snapshot | Caches the probe result on the auth |
 | POST | `/api/auths/:id/codex-usage` | ChatGPT `wham/usage` snapshot | Caches the probe result; may mark usage-limit-reached |
+| POST | `/api/auths/:id/codex-subscription` | ChatGPT **billing** view — plan, term, renewal, delinquency | Caches on the auth row; never touches credential health |
 | POST | `/api/auths/:id/reset-codex-credit` | ok | Resets the tracked Codex credit state |
 | POST | `/api/oauth/start` | Authorization URL + PKCE state | Starts a login attempt |
 | POST | `/api/oauth/finish` | New credential row | Token exchange; writes a credential file |
@@ -125,6 +126,46 @@ All paths below are relative to `admin_path` and all require the admin token. `{
 The SaaS-flavoured routes (`/api/groups`, `/api/orders`, `/api/wallet`, `/api/workspaces`, `/api/invoices`, `/api/inbox`) return `503 {"error":"saas billing disabled"}` when the wallet DB is not wired, rather than disappearing — the panel renders those tabs as empty instead of breaking.
 
 Static routes: `GET admin_path` → 302 to `admin_path/`, `GET admin_path/` → `index.html`, `GET admin_path/assets/*filepath` → hashed bundle chunks.
+
+### The two Codex probes answer different questions
+
+Both are manual, button-triggered, and neither may touch credential health on
+failure — a probe that fails must not take a working credential out of the pool.
+
+| Probe | Upstream | Answers |
+| --- | --- | --- |
+| `codex-usage` | `wham/usage` | How much quota is left in the current window, minute to minute |
+| `codex-subscription` | `/backend-api/subscriptions` + `accounts/check` | What plan was bought, when the term started, whether it renews, and whether the account is **delinquent** |
+
+Only the second can see delinquency, and that is the reason it exists. A
+delinquent account keeps serving traffic normally until its grace period ends
+and then stops dead — no quota reading and no health signal moves beforehand,
+so without this probe the first symptom is an outage. `FetchCodexSubscription`
+merges two independent upstream calls and treats **partial success as success**,
+since neither endpoint is a superset of the other and either alone is worth
+rendering.
+
+Three implementation facts worth keeping straight:
+
+- **The derived answers are computed server-side.** `plan`, `free`, `at_risk`
+  and the deadlines are decided in `newCodexSubscriptionView` from cc-core's
+  helpers and shipped to the SPA already resolved. Re-deriving them in
+  TypeScript is how the panel and the server start disagreeing about whether an
+  account is paid: "is it free" has two independent upstream sources (a gratis
+  flag *and* a 100%-off promo), and "is it at risk" has to choose between
+  grace-period end and term end.
+- **The view rides on the auth row** (`codex_subscription`), not only on the
+  probe response, so a card renders a known billing risk on page load rather
+  than only after someone clicks. But like `CodexUsage` it is **in-memory
+  only** — nil after a restart until something probes again. There is no
+  scheduled refresh; the button is the only trigger.
+- **Billing requests are presented as a browser XHR** (browser UA + `Sec-*`
+  headers), unlike `wham/usage` which mirrors the Codex CLI. Leaving
+  `User-Agent` unset is not neutral: Go substitutes `Go-http-client/…`, which
+  on an OAuth subscription account is the loudest third-party tell there is.
+
+See [[Codex Path|Codex-Path]] for how these credentials are used in the request
+path, and [[Operations]] for the delinquency entry in the troubleshooting table.
 
 ### The public `/status` page
 

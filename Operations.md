@@ -101,6 +101,20 @@ WantedBy=multi-user.target
 archive in the system temp dir rather than the config dir (which may be
 root-owned while the service runs unprivileged) — see `cmd/server/backup_cmd.go:69`.
 
+**`WorkingDirectory` is tested for existence, not just for emptiness.** A system
+user created with `useradd --no-create-home` still has a home directory *named*
+in its passwd entry — the directory just doesn't exist. systemd then kills the
+unit at CHDIR with `status=200` before the binary ever runs, and the failure
+looks like nothing at all: no application log, because there was no
+application. `install.sh` therefore does `[ -d "$workdir" ] || workdir="/"`
+rather than testing for an empty string.
+
+This is worth knowing because of how it presents on a timer-driven unit. A
+sibling deployment's off-host backup was disabled this way for 20 days — 20
+failed runs, 0 uploads, and nothing in the service's own logs to say so. If a
+oneshot unit is failing with no output, check `systemctl status` for
+`status=200/CHDIR` before looking at the binary.
+
 ### OOM hardening
 
 The stock unit is not enough on a **shared host with no swap and a userspace OOM
@@ -324,8 +338,28 @@ tradeoff on [[Admin-Panel]] and set up a periodic
 | `secrets/` | `<config-dir>/secrets` | best effort |
 | `state.json` | `state_file` | usage ledger, best effort |
 | `monitor.json` | `<config-dir>/monitor.json` | probe history, best effort |
+| `invoices/` | `saas.invoice.pdf_dir` | issued invoice PDFs — **operator-uploaded, not generated**, so nothing can recreate them |
 
 Not in it: `requests.db`, the `requests-*.jsonl` archive, and the binary itself.
+
+### The manifest completeness guard
+
+`assertManifestComplete` fails the run when something the config says should
+exist did not make it into the archive: `saas.db` missing while `saas.enabled`
+is true, or zero credentials collected while `auth_dir` is set. The error is
+`refusing to ship an incomplete backup — missing …`.
+
+This replaced a bare `len(entries) == 0` check, which was close to no guard at
+all. **The failure mode it exists to prevent is the dangerous one:** point a
+config at the wrong directory and every collector silently skips. The archive
+ships with one file, the upload logs "uploaded 1 files", and the systemd
+oneshot goes green. That is strictly worse than a failed backup — a failed unit
+is visible, an empty archive is not. It encrypts, uploads, and restores
+cleanly, and you discover it is empty at the moment you need it. This was
+observed for real during a restore drill.
+
+If a backup starts failing with this error after a config move, the fix is to
+correct the paths, never to bypass the check.
 
 ### Where it goes, and encryption at rest
 
@@ -530,10 +564,10 @@ with the `cc_version=` baked into the request body, which is itself a
 fingerprint signal.
 
 ```bash
-go get github.com/wjsoj/cc-core@v0.8.65
+go get github.com/wjsoj/cc-core@v0.8.66
 make tidy
 go build ./... && go test ./...
-git commit -am "chore(deps): pin cc-core to v0.8.65"
+git commit -am "chore(deps): pin cc-core to v0.8.66"
 ```
 
 The commit history is the model to copy: `chore(deps): bump cc-core vX -> vY
@@ -591,6 +625,10 @@ not npm**, into `internal/admin/web/dist/` and embedded with `//go:embed`.
 | `install.sh` downloads nothing and just restarts | Working as designed: the on-disk binary already reports the resolved tag | Pass `--force` (or `CPA_FORCE=1`) to reinstall the same tag |
 | `install.sh` fails at download but the tag resolved fine | The mirror is the problem, not GitHub — tag resolution always goes direct, only the asset goes through the mirror | Retry with `--mirror direct` |
 | `export-requests: index schema is vN, this build expects vM` | The CLI binary and the running server are different versions | Run `export-requests` with the same binary version the service is running |
+| A oneshot/timer unit fails instantly with no application output | systemd `status=200/CHDIR` — `WorkingDirectory` names a home directory that `useradd --no-create-home` never created | `systemctl status <unit>`; reinstall so the unit falls back to `/`, see [Running as a service](#2-running-as-a-service) |
+| `refusing to ship an incomplete backup — missing …` | A config path no longer resolves, so a collector silently skipped | Fix the path. Do **not** bypass the guard — it is what stands between you and a green-but-empty archive |
+| Backup unit green, archive suspiciously small | Predates the completeness guard | Upgrade, then verify with a real `restore` drill into a scratch directory |
+| A Codex OAuth credential stops serving with no prior quota or health signal | Billing delinquency — the account works until its grace period ends, then loses entitlement | Probe it: `POST /api/auths/:id/codex-subscription`. Nothing in the pool's health or quota view can predict this |
 
 ---
 

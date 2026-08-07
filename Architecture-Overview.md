@@ -2,7 +2,7 @@
 
 CPA-Claude is one Go process that fans client requests across a pool of upstream Anthropic and OpenAI credentials. It listens on **two independent HTTP endpoints**, each bound to one provider, and shares everything below the HTTP layer — credential pool, usage ledger, pricing, client tokens, request log, rate limiters.
 
-Most of the interesting machinery is *not* in this repository. It lives in the external module `github.com/wjsoj/cc-core` (pinned at **v0.8.65** in `go.mod`). Read [The cc-core boundary](#the-cc-core-boundary) before going looking for a credential pool under `internal/`.
+Most of the interesting machinery is *not* in this repository. It lives in the external module `github.com/wjsoj/cc-core` (pinned at **v0.8.66** in `go.mod`). Read [The cc-core boundary](#the-cc-core-boundary) before going looking for a credential pool under `internal/`.
 
 Related pages: [[Quick-Start]] · [[Configuration]] · [[Credential-Pool]] · [[Anthropic-Forward-Path]] · [[Codex-Path]] · [[Admin-Panel]] · [[Billing-and-Usage]] · [[Operations]]
 

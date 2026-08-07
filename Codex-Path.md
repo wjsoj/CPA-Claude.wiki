@@ -510,6 +510,52 @@ which is what renders the primary/secondary quota windows in the panel. There is
 also an on-demand probe button behind `POST /api/auths/:id/codex-usage`. See
 [[Admin-Panel]] and [[Credential-Pool]].
 
+### 6b. The billing probe — the failure quota cannot predict
+
+`(*Auth).FetchCodexSubscription` (cc-core `auth/codex_subscription.go`, added in
+v0.8.66) answers the half of the picture `wham/usage` is blind to. Quota tells
+you how much of the current window is left; this tells you whether the account
+is still *paid for*.
+
+| Question | Source field |
+| --- | --- |
+| When did the current term start? | `active_start` (`/subscriptions` only) |
+| Which tier, and monthly or yearly? | `plan_type`, `billing_period` |
+| Will it renew, or is it cancelled at term end? | `will_renew`, `cancellation_outcome` |
+| Is it actually free, and why? | a gratis flag **or** a 100%-off promo — two independent sources |
+| Is it about to die for billing reasons? | `is_delinquent` + `grace_period_end_timestamp` |
+
+That last row is the operational point. **A delinquent account serves traffic
+normally until its grace period ends, then loses entitlement outright.** No
+quota reading, no health state, and nothing in the pool can predict it — the
+credential looks perfect right up to the moment it doesn't. This probe is the
+only advance warning available.
+
+Two upstream `GET`s, both authorised by the OAuth access token the pool already
+holds — no extra cookie, no separate login, no scraping:
+
+| Endpoint | Unique contribution |
+| --- | --- |
+| `GET /backend-api/subscriptions?account_id=<id>` | `active_start`, seat counts, delinquency timestamps. **`account_id` is mandatory** — without it the endpoint answers `200` with an error envelope rather than a payload, which is exactly the shape that gets mistaken for success. |
+| `GET /backend-api/accounts/check/v4-2023-04-27` | the discount block, `created_time`, `has_previously_paid_subscription`. Account-scoped via a map keyed by account id, with a `"default"` alias. |
+
+Neither is a superset of the other, so one call fetches both and merges, and
+**partial success counts as success** — the two fail independently and either
+alone is worth rendering. An error is returned only when *both* fail, wrapping
+both causes.
+
+Like the usage probe, it must never degrade a credential on failure. Unlike the
+usage probe, it presents as a **browser XHR** rather than as the Codex CLI,
+because that is what the billing portal endpoints see from a real user. The
+captured payloads are pinned verbatim in `auth/codex_subscription_test.go` and
+should be treated the way `crack/` specs are: the struct field names are
+downstream of the captures, not the other way round.
+
+There is **no scheduled refresh** — unlike quota, nothing polls this. It is
+triggered by `POST /api/auths/:id/codex-subscription` and cached in memory only,
+so it is empty again after a restart. See [[Admin-Panel]] for the derived-view
+rules and [[Operations]] for the troubleshooting entry.
+
 ---
 
 ## 7. Session tracking

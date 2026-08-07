@@ -81,7 +81,7 @@ One rough edge: both workflows pin `go-version: "1.24"` while `go.mod` declares 
    proxy + admin + saas        + shop / market / extra providers
 ```
 
-Both forks are separate repos that *consume* cc-core as an ordinary Go module dependency. There is no monorepo and no `replace` directive in either `go.mod` — the dependency is a pinned version (`github.com/wjsoj/cc-core v0.8.65` at time of writing).
+Both forks are separate repos that *consume* cc-core as an ordinary Go module dependency. There is no monorepo and no `replace` directive in either `go.mod` — the dependency is a pinned version (`github.com/wjsoj/cc-core v0.8.66` at time of writing).
 
 cc-core ships its own `README.md` documenting its package layout and a **stability matrix**: `auth`, `thinkingsig`, `usage`, `pricing`, `requestlog`, `clienttoken`, `ratelimit`, `advisor`, `stream` are marked stable; `mimicry` and `sidecar` are marked "may evolve" because a client-version bump rewrites their pinned constants in lockstep. Read that matrix before you rely on a signature.
 
@@ -139,7 +139,7 @@ A `go.work` file at the parent directory works too and has the advantage of neve
    make tidy
    go build ./... && go test ./...
    ```
-   Commit as `chore(deps): bump cc-core v0.8.65 -> v0.8.66 (<what changed>)`. The git log is full of exactly this shape — a dependency bump is a first-class commit, not a drive-by edit.
+   Commit as `chore(deps): bump cc-core v0.8.66 -> v0.8.67 (<what changed>)`. The git log is full of exactly this shape — a dependency bump is a first-class commit, not a drive-by edit.
 4. Repeat step 3 in the sibling fork. **A fingerprint change that lands in only one fork is a bug**: two deployments then present different client identities.
 5. Tag this repo `vX.Y.Z` to trigger GoReleaser; deploy from the published asset, never from a locally built binary.
 
