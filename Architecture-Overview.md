@@ -71,7 +71,7 @@ flowchart TD
     E2 --> E3["clientguard.Inspect — Anthropic endpoint only, opt-in"]
     E3 --> E4["token provider gate — Token.AllowsProvider"]
     E4 --> E5["SaaS balance pre-check — saasBilling.PrecheckBalance"]
-    E5 --> E6["route feasibility — pool.HasAPIKeyFor for /v1/chat/completions"]
+    E5 --> E6["model feasibility — guardCodexModel"]
     E6 --> E7["RPM gate — rpm.Allow(provider|token)"]
     E7 --> E8["concurrency gate — inflight.Begin(provider|token)"]
 
@@ -122,7 +122,7 @@ Identical up to `forwardWithFailover`, then:
 | SSE relay + usage | `streamSSEOpenAI`, `extractOpenAIUsageFromJSON` | `internal/server/codex_proxy.go:487,549` |
 | Capacity / reset parsing | `isCodexCapacityError`, `parseCodexResetAt`, `reportCodexAPIKeyFault` | `codex_oauth_proxy.go:578,589`, `codex_proxy.go:424` |
 
-`/v1/chat/completions` has a fail-fast guard at `internal/server/proxy.go:181`: Codex **OAuth** credentials only speak `/v1/responses`, so if no API-key credential can serve the model the client gets a specific 400 instead of cycling every credential into a misleading 503.
+Since v0.19.161, Codex OAuth also serves Chat Completions through the shared cc-core translator. The former Chat-specific API-key guard is removed; the model guard still rejects unsupported models. See [[Codex-Path]].
 
 The WebSocket ingress (`GET /v1/responses` with `Upgrade`) bypasses `forward()` entirely — `handleCodexResponsesWS` (`internal/server/codex_ws.go:77`) does its own gating, acquisition and per-turn billing. See [[Codex-Path]].
 

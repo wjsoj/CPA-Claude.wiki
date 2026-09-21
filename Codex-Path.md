@@ -27,7 +27,7 @@ middleware; `/healthz` does not.
 | Method | Route | Handler | Notes |
 | --- | --- | --- | --- |
 | `GET` | `/healthz` | inline | `{"status":"ok","endpoint":"codex"}` |
-| `POST` | `/v1/chat/completions` | `handleCodexChatCompletions` | API-key credentials only |
+| `POST` | `/v1/chat/completions` | `handleCodexChatCompletions` | OAuth translation and API-key forwarding |
 | `POST` | `/v1/responses` | `handleCodexResponses` | both branches |
 | `POST` | `/v1/responses/compact` | `handleCodexResponsesCompact` | Codex CLI conversation compaction |
 | `GET` | `/v1/models` | `handleCodexModels` | union of plan catalog + upstream probe |
@@ -43,28 +43,29 @@ upstream call is `doForwardCodex` (`internal/server/codex_proxy.go:163`), which
 immediately delegates OAuth credentials to `doForwardCodexOAuth`
 (`internal/server/codex_oauth_proxy.go:36`).
 
-### There is no chat-completions ↔ responses translation
+### Chat Completions and Responses share the OAuth request contract
 
-This is worth stating plainly, because it is a common assumption. CPA-Claude
-does **not** translate between the two OpenAI request shapes. Instead:
+Since CPA-Claude **v0.19.161** (cc-core **v0.8.137**), OAuth credentials can
+serve `/v1/chat/completions` in streaming and non-streaming modes. The shared
+`codexoauth.PrepareCodexRequest` translates Chat input to Responses and applies
+the Codex normalizer. The transport sends that request to the ChatGPT backend;
+`apicompat` maps the output back to Chat Completions, including tool calls and
+multi-turn tool results. The original body remains available for API-key
+fallback. OAuth-only pools no longer fail the Chat route's former API-key gate.
 
-- `/v1/chat/completions` is only servable by **API-key** credentials, which
-  forward it to an OpenAI-compatible upstream verbatim.
-- `/v1/responses` is servable by both branches.
-- An OAuth credential handed `/v1/chat/completions` returns `retry=true` without
-  marking itself unhealthy (`codex_oauth_proxy.go:37`) — it is not broken, it is
-  the wrong *kind* of credential.
-- To stop that from cycling every OAuth credential and then surfacing a
-  misleading 503, `forward()` fast-fails the route up front
-  (`internal/server/proxy.go:181`): if no API-key credential in the client's
-  group can serve the requested model, the client gets a 400 telling them to use
-  `/v1/responses` instead.
+The backend still streams for ordinary Responses requests. Non-streaming callers
+receive an aggregated JSON result; `codexoauth.OutputAccumulator` restores
+missing terminal output from `response.output_item.done` events. Native SSE uses
+the same accumulator. `response.incomplete` remains a partial result with usage.
+`/v1/responses/compact` keeps its separate JSON path.
 
-What *is* translated is the **response shape**, in one direction only: when a
-non-streaming client posts `/v1/responses` on the OAuth branch, the upstream
-still streams SSE (the ChatGPT backend has no non-streaming mode), so
-`aggregateCodexResponseStream` (`codex_oauth_proxy.go:364`) folds the event
-stream back into a single `/v1/responses` JSON object.
+Malformed local preparation returns 400 without rotating credentials. Failed,
+cancelled and truncated translated streams emit error envelopes instead of a
+successful `finish_reason=stop`. Retryable failures before output remain eligible
+for the existing failover policy; after output starts, the turn is not replayed.
+OAuth identity, refresh, credential health policy and billing remain under the
+existing contracts. See the [shared alignment specification](https://github.com/wjsoj/cc-core/blob/v0.8.137/docs/codex-oauth-alignment.md)
+for normalization details and regression coverage.
 
 ### Usage parsing covers both shapes
 
